@@ -873,3 +873,89 @@ export function formatPercent(value, fallback = '—') {
 export function ratingLabel(rating) {
   return ['Ещё раз', 'Трудно', 'Хорошо', 'Легко'][Number(rating)] || '—';
 }
+
+// Small summary each partner publishes for the shared leaderboard: counters only, no words or answers.
+export function leaderboardSummary(words, progressMap, dailyMap, now = Date.now(), settings = {}) {
+  const timeZone = { ...DEFAULT_LEARNING_SETTINGS, ...settings }.timeZone;
+  const analytics = computeAnalytics(words, progressMap, dailyMap, now, settings);
+  const activeDays = Object.keys(dailyMap || {})
+    .filter((key) => (Number(dailyMap[key]?.reviews) || 0) > 0)
+    .sort();
+
+  let bestStreak = 0;
+  let run = 0;
+  let previous = null;
+  for (const key of activeDays) {
+    const day = dateKeyToUtcNumber(key);
+    run = previous !== null && day - previous === DAY_MS ? run + 1 : 1;
+    bestStreak = Math.max(bestStreak, run);
+    previous = day;
+  }
+
+  const recent = {};
+  for (let offset = -13; offset <= 0; offset += 1) {
+    const key = dateKeyOffset(offset, now, timeZone);
+    const reviews = Number(dailyMap?.[key]?.reviews) || 0;
+    if (reviews) recent[key] = { reviews, typedCorrect: Number(dailyMap[key].typedCorrect) || 0 };
+  }
+
+  const dayValues = activeDays.map((key) => dailyMap[key]);
+  return {
+    learnedTotal: analytics.learnedTotal,
+    masteredTotal: analytics.masteredTotal,
+    totalReviews: dayValues.reduce((sum, day) => sum + (Number(day.reviews) || 0), 0),
+    streak: analytics.streak,
+    bestStreak,
+    lastActiveDate: activeDays.at(-1) || '',
+    bestDayReviews: Math.max(0, ...dayValues.map((day) => Number(day.reviews) || 0)),
+    perfectDays: dayValues.filter((day) => Number(day.reviews) >= 20 && Number(day.typedCorrect) === Number(day.reviews)).length,
+    recent,
+  };
+}
+
+export const ACHIEVEMENTS = Object.freeze([
+  { id: 'first-review', icon: '👣', title: 'Первый шаг', description: 'Первый ответ', test: (s) => s.totalReviews >= 1 },
+  { id: 'reviews-100', icon: '💯', title: 'Сотня', description: '100 ответов', test: (s) => s.totalReviews >= 100 },
+  { id: 'reviews-1000', icon: '🏋️', title: 'Тысячник', description: '1000 ответов', test: (s) => s.totalReviews >= 1000 },
+  { id: 'reviews-5000', icon: '🗿', title: 'Титан', description: '5000 ответов', test: (s) => s.totalReviews >= 5000 },
+  { id: 'learned-10', icon: '🌱', title: 'Росток', description: '10 выученных слов', test: (s) => s.learnedTotal >= 10 },
+  { id: 'learned-50', icon: '🌿', title: 'Побег', description: '50 выученных слов', test: (s) => s.learnedTotal >= 50 },
+  { id: 'learned-100', icon: '🌳', title: 'Дерево', description: '100 выученных слов', test: (s) => s.learnedTotal >= 100 },
+  { id: 'learned-250', icon: '🌲', title: 'Роща', description: '250 выученных слов', test: (s) => s.learnedTotal >= 250 },
+  { id: 'learned-500', icon: '🏞️', title: 'Лес', description: '500 выученных слов', test: (s) => s.learnedTotal >= 500 },
+  { id: 'mastered-25', icon: '🥉', title: 'Крепкая память', description: '25 освоенных слов', test: (s) => s.masteredTotal >= 25 },
+  { id: 'mastered-100', icon: '🥈', title: 'Знаток', description: '100 освоенных слов', test: (s) => s.masteredTotal >= 100 },
+  { id: 'mastered-300', icon: '🥇', title: 'Эксперт', description: '300 освоенных слов', test: (s) => s.masteredTotal >= 300 },
+  { id: 'streak-3', icon: '🔥', title: 'Разогрев', description: 'Серия 3 дня', test: (s) => s.bestStreak >= 3 },
+  { id: 'streak-7', icon: '📅', title: 'Неделя', description: 'Серия 7 дней', test: (s) => s.bestStreak >= 7 },
+  { id: 'streak-30', icon: '🗓️', title: 'Месяц', description: 'Серия 30 дней', test: (s) => s.bestStreak >= 30 },
+  { id: 'streak-100', icon: '☄️', title: 'Неостановимый', description: 'Серия 100 дней', test: (s) => s.bestStreak >= 100 },
+  { id: 'marathon', icon: '🏃', title: 'Марафон', description: '100 ответов за день', test: (s) => s.bestDayReviews >= 100 },
+  { id: 'sniper', icon: '🎯', title: 'Снайпер', description: '20+ ответов за день без ошибок', test: (s) => s.perfectDays >= 1 },
+]);
+
+// How a published summary reads today: a partner's copy may be days old, so
+// "today", "week" and the current streak are recomputed from dated fields.
+export function leaderboardView(summary = {}, now = Date.now(), timeZone = DEFAULT_LEARNING_SETTINGS.timeZone) {
+  const number = (value) => Math.max(0, Number(value) || 0);
+  const recent = summary.recent && typeof summary.recent === 'object' ? summary.recent : {};
+  const today = localDateKey(now, timeZone);
+  const yesterday = dateKeyOffset(-1, now, timeZone);
+  const weekKeys = Array.from({ length: 7 }, (_, index) => dateKeyOffset(index - 6, now, timeZone));
+  const weekReviews = weekKeys.reduce((sum, key) => sum + number(recent[key]?.reviews), 0);
+  const weekTyped = weekKeys.reduce((sum, key) => sum + number(recent[key]?.typedCorrect), 0);
+  const stats = {
+    learnedTotal: number(summary.learnedTotal),
+    masteredTotal: number(summary.masteredTotal),
+    totalReviews: number(summary.totalReviews),
+    bestStreak: number(summary.bestStreak),
+    streak: summary.lastActiveDate >= yesterday ? number(summary.streak) : 0,
+    bestDayReviews: number(summary.bestDayReviews),
+    perfectDays: number(summary.perfectDays),
+    reviewsToday: number(recent[today]?.reviews),
+    weekReviews,
+    accuracy7: weekReviews ? weekTyped / weekReviews : null,
+  };
+  stats.achievements = ACHIEVEMENTS.filter((achievement) => achievement.test(stats)).map((achievement) => achievement.id);
+  return stats;
+}

@@ -6,6 +6,8 @@ export const APP_CONFIG = Object.freeze({
   appName: 'Palabra',
   sheetsAdminUid: 'uuDh6U8naZeC7hHv7U3Qex3sAtE2',
   sheetsAdminName: 'Arthur L',
+  // Кто видит общий лидерборд. Тот же список должен быть в firestore.rules (isLeaderboardMember).
+  leaderboardUids: Object.freeze(['uuDh6U8naZeC7hHv7U3Qex3sAtE2', 'cUuJ4r018WU3KKNLbWekHloJyyu2']),
   firebase: {
     apiKey: 'AIzaSyBAqf1uiIkCn2LsnigdCP3tT6VUc3ibHAk',
     authDomain: 'palabra-dbe97.firebaseapp.com',

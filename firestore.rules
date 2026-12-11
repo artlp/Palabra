@@ -10,6 +10,12 @@ service cloud.firestore {
         && request.auth.uid == 'uuDh6U8naZeC7hHv7U3Qex3sAtE2';
     }
 
+    // Same list as leaderboardUids in js/config.js.
+    function isLeaderboardMember() {
+      return isSignedIn()
+        && request.auth.uid in ['uuDh6U8naZeC7hHv7U3Qex3sAtE2', 'cUuJ4r018WU3KKNLbWekHloJyyu2'];
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -71,6 +77,20 @@ service cloud.firestore {
         && request.resource.data.words is list
         && request.resource.data.words.size() <= 5000;
       allow delete: if isSheetsAdmin();
+    }
+
+    // Counters only (no words or answers), readable by the leaderboard members.
+    match /leaderboard/{userId} {
+      allow read: if isLeaderboardMember();
+      allow create, update: if isOwner(userId) && isLeaderboardMember()
+        && request.resource.data.keys().hasOnly(['displayName', 'summary', 'updatedAt'])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 100
+        && request.resource.data.summary is map
+        && request.resource.data.summary.size() <= 20
+        && request.resource.data.summary.recent is map
+        && request.resource.data.summary.recent.size() <= 14;
+      allow delete: if isOwner(userId);
     }
 
     match /users/{userId} {

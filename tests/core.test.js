@@ -9,6 +9,8 @@ import {
   createEmptyProgress,
   dateKeyOffset,
   evaluateAnswer,
+  leaderboardSummary,
+  leaderboardView,
   localDateKey,
   matrixToWords,
   parseDelimited,
@@ -358,4 +360,35 @@ test('the article layout keeps word IDs from an optional ID column', () => {
   assert.equal(words[0].id, 'w_old');
   assert.equal(words[0].partOfSpeech, 'существительное');
   assert.match(words[1].id, /^w_/);
+});
+
+test('leaderboard summary counts streaks and a stale partner copy reads correctly later', () => {
+  const tz = 'UTC';
+  const now = Date.UTC(2026, 11, 11, 12);
+  const day = (offset, reviews, typedCorrect = reviews) => [dateKeyOffset(offset, now, tz), { reviews, typedCorrect }];
+  const daily = Object.fromEntries([
+    day(-10, 5), day(-9, 5), day(-8, 5), day(-7, 5), // best streak 4
+    day(-1, 25), day(0, 120, 100), // current streak 2, a perfect day and a marathon day
+  ]);
+  const summary = leaderboardSummary([], {}, daily, now, { timeZone: tz });
+  assert.equal(summary.bestStreak, 4);
+  assert.equal(summary.streak, 2);
+  assert.equal(summary.totalReviews, 165);
+  assert.equal(summary.bestDayReviews, 120);
+  assert.equal(summary.perfectDays, 1);
+  assert.equal(Object.keys(summary.recent).length, 6); // only active days of the last 14 are published
+
+  const today = leaderboardView(summary, now, tz);
+  assert.equal(today.reviewsToday, 120);
+  assert.equal(today.weekReviews, 145);
+  assert.ok(today.achievements.includes('marathon'));
+  assert.ok(today.achievements.includes('sniper'));
+  assert.ok(today.achievements.includes('streak-3'));
+  assert.ok(!today.achievements.includes('streak-7'));
+
+  // Read three days later without a new publish: today and the current streak are gone.
+  const later = leaderboardView(summary, now + 3 * 86_400_000, tz);
+  assert.equal(later.reviewsToday, 0);
+  assert.equal(later.streak, 0);
+  assert.equal(later.bestStreak, 4);
 });

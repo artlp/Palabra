@@ -128,3 +128,14 @@ test('Google Sheets metadata is admin-only and public users receive only parsed 
   assert.match(localStore, /personalSnapshot\.vocabulary = emptyVocabulary\(\)/);
   assert.doesNotMatch(localStore, /startsWith\('local-csv:'\)/);
 });
+
+test('leaderboard members are the same in config and Firestore rules', async () => {
+  const { APP_CONFIG } = await import('../js/config.js');
+  const rules = read('firestore.rules');
+  const list = rules.match(/request\.auth\.uid in \[([^\]]*)\]/);
+  assert.ok(list, 'isLeaderboardMember list not found');
+  const ruleUids = [...list[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  assert.deepEqual(ruleUids, [...APP_CONFIG.leaderboardUids]);
+  assert.match(rules, /match \/leaderboard\/\{userId\}[\s\S]*?allow read: if isLeaderboardMember\(\)/);
+  assert.match(rules, /hasOnly\(\['displayName', 'summary', 'updatedAt'\]\)/);
+});

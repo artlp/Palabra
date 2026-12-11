@@ -1,5 +1,6 @@
 import { APP_CONFIG, isFirebaseConfigured } from './config.js';
 import {
+  ACHIEVEMENTS,
   DEFAULT_LEARNING_SETTINGS,
   buildStudyQueue,
   chooseDirection,
@@ -10,6 +11,8 @@ import {
   formatPercent,
   formatRelativeDue,
   isDue,
+  leaderboardSummary,
+  leaderboardView,
   localDateKey,
   mergeByUpdatedAt,
   normalizeText,
@@ -33,6 +36,9 @@ import { createFirebaseClient } from './firebase-adapter.js';
 const VOCABULARY_IMPORT_VERSION = 3;
 const SHEETS_ADMIN_UID = String(APP_CONFIG.sheetsAdminUid || '');
 const SHEETS_ADMIN_NAME = String(APP_CONFIG.sheetsAdminName || 'администратор');
+const LEADERBOARD_UIDS = Object.freeze([...(APP_CONFIG.leaderboardUids || [])].map(String));
+const LEADERBOARD_PUBLISH_DELAY_MS = 4000;
+const LEADERBOARD_REFRESH_MS = 60_000;
 
 const VIEW_META = Object.freeze({
   dashboard: { title: 'Обзор', eyebrow: 'Личный словарь' },
@@ -77,6 +83,8 @@ const runtime = {
   sourceMessageType: '',
   sheetSettings: normalizeSharedSheetSettings(),
   sheetSettingsLoaded: false,
+  leaderboard: { entries: [], loadedAt: 0, loading: false, error: '' },
+  leaderboardTimer: 0,
 };
 
 function escapeHtml(value) {
@@ -555,7 +563,134 @@ function directionMarkup(label, stats) {
   </div>`;
 }
 
+function isLeaderboardMember(user = runtime.user) {
+  return Boolean(user?.uid) && LEADERBOARD_UIDS.includes(user.uid);
+}
+
+function ownLeaderboardSummary() {
+  return leaderboardSummary(appState.vocabulary.words, appState.progress, appState.daily, Date.now(), appState.settings);
+}
+
+// Debounced so a study session publishes once per pause, not once per card.
+function scheduleLeaderboardPublish(delay = LEADERBOARD_PUBLISH_DELAY_MS) {
+  if (!isLeaderboardMember() || !runtime.firebase) return;
+  window.clearTimeout(runtime.leaderboardTimer);
+  const user = runtime.user;
+  runtime.leaderboardTimer = window.setTimeout(() => {
+    // An empty vocabulary would publish zero learned words over real progress.
+    if (runtime.user?.uid !== user.uid || !appState.vocabulary.words.length) return;
+    queueRemoteOperation(runtime.firebase.publishLeaderboard(user, ownLeaderboardSummary()));
+  }, delay);
+}
+
+async function refreshLeaderboard() {
+  const board = runtime.leaderboard;
+  if (board.loading || !isLeaderboardMember() || !runtime.firebase) return;
+  const uid = runtime.user.uid;
+  board.loading = true;
+  try {
+    const entries = await runtime.firebase.loadLeaderboard();
+    if (runtime.user?.uid !== uid) return;
+    runtime.leaderboard = { entries, loadedAt: Date.now(), loading: false, error: '' };
+  } catch (error) {
+    console.error('Leaderboard:', error);
+    if (runtime.user?.uid !== uid) return;
+    runtime.leaderboard = { ...board, loadedAt: Date.now(), loading: false, error: error?.message || 'Не удалось загрузить' };
+  }
+  if (runtime.currentView === 'analytics') renderLeaderboard();
+}
+
+function leaderboardPeople() {
+  const now = Date.now();
+  const timeZone = appState.settings.timeZone;
+  const others = runtime.leaderboard.entries
+    .filter((entry) => entry.uid !== runtime.user.uid && LEADERBOARD_UIDS.includes(entry.uid))
+    .map((entry) => ({ uid: entry.uid, name: entry.displayName || 'Партнёр', updatedAt: entry.updatedAt, stats: leaderboardView(entry.summary, now, timeZone) }));
+  const me = {
+    uid: runtime.user.uid,
+    name: runtime.user.displayName || String(runtime.user.email || '').split('@')[0] || 'Я',
+    isMe: true,
+    stats: leaderboardView(ownLeaderboardSummary(), now, timeZone),
+  };
+  return [me, ...others];
+}
+
+const LEADERBOARD_ROWS = Object.freeze([
+  { key: 'reviewsToday', label: 'Ответов сегодня' },
+  { key: 'weekReviews', label: 'Ответов за 7 дней' },
+  { key: 'accuracy7', label: 'Точность за 7 дней', format: (value) => (value === null ? '—' : formatPercent(value)) },
+  { key: 'streak', label: 'Серия дней' },
+  { key: 'bestStreak', label: 'Лучшая серия' },
+  { key: 'learnedTotal', label: 'Выучено слов' },
+  { key: 'masteredTotal', label: 'Освоено слов' },
+  { key: 'totalReviews', label: 'Всего ответов' },
+  { key: 'achievementCount', label: 'Ачивок', value: (stats) => stats.achievements.length },
+]);
+
+function renderLeaderboard() {
+  const panel = $('leaderboard-panel');
+  if (!panel) return;
+  panel.hidden = !runtime.user || !runtime.firebase;
+  if (panel.hidden) return;
+  const body = $('leaderboard-body');
+
+  if (!isLeaderboardMember()) {
+    body.innerHTML = `<p class="panel-value">Лидерборд доступен только участникам. Чтобы добавить этот аккаунт, впишите его ID в <code>leaderboardUids</code> (js/config.js) и <code>isLeaderboardMember</code> (firestore.rules):</p><p><code class="leaderboard-uid">${escapeHtml(runtime.user.uid)}</code></p>`;
+    return;
+  }
+
+  const board = runtime.leaderboard;
+  if (!board.loading && Date.now() - board.loadedAt > LEADERBOARD_REFRESH_MS) refreshLeaderboard();
+
+  const people = leaderboardPeople();
+  const head = people.map((person) => `<th scope="col">${escapeHtml(person.name)}${person.isMe ? ' <small>(вы)</small>' : ''}</th>`).join('');
+  const rows = LEADERBOARD_ROWS.map((row) => {
+    const values = people.map((person) => (row.value ? row.value(person.stats) : person.stats[row.key]));
+    const numeric = values.map((value) => Number(value) || 0);
+    const best = Math.max(...numeric);
+    const hasLeader = people.length > 1 && best > 0 && numeric.filter((value) => value === best).length === 1;
+    const cells = values.map((value, index) => {
+      const leader = hasLeader && numeric[index] === best;
+      return `<td class="${leader ? 'is-leader' : ''}">${escapeHtml(row.format ? row.format(value) : value)}${leader ? ' <span aria-label="лидер">👑</span>' : ''}</td>`;
+    }).join('');
+    return `<tr><th scope="row">${escapeHtml(row.label)}</th>${cells}</tr>`;
+  }).join('');
+
+  let note = '';
+  if (people.length < 2) {
+    note = board.loading || !board.loadedAt
+      ? 'Загружаем результаты партнёра…'
+      : 'Партнёр ещё не появился: его результаты придут после его первого входа.';
+  } else {
+    const weekLeader = [...people].sort((left, right) => right.stats.weekReviews - left.stats.weekReviews);
+    const [first, second] = weekLeader;
+    note = first.stats.weekReviews === second.stats.weekReviews
+      ? 'На этой неделе ничья — кто ответит на следующую карточку?'
+      : `На этой неделе впереди ${first.name}: +${first.stats.weekReviews - second.stats.weekReviews} ${pluralize(first.stats.weekReviews - second.stats.weekReviews, ['ответ', 'ответа', 'ответов'])}.`;
+  }
+  if (board.error) note += ` Ошибка загрузки: ${board.error}`;
+  const partnerUpdated = people.filter((person) => !person.isMe && person.updatedAt)
+    .map((person) => `${person.name}: обновлено ${formatDateTime(person.updatedAt)}`).join(' · ');
+
+  const achievements = ACHIEVEMENTS.map((achievement) => {
+    const owners = people.filter((person) => person.stats.achievements.includes(achievement.id));
+    const chips = owners.map((person) => `<span class="achievement-owner" title="${escapeHtml(person.name)}">${escapeHtml(userInitials({ displayName: person.name }))}</span>`).join('');
+    return `<li class="achievement${owners.length ? ' is-unlocked' : ''}">
+      <span class="achievement-icon" aria-hidden="true">${achievement.icon}</span>
+      <span class="achievement-copy"><strong>${escapeHtml(achievement.title)}</strong><small>${escapeHtml(achievement.description)}</small></span>
+      <span class="achievement-owners">${chips}</span>
+    </li>`;
+  }).join('');
+
+  body.innerHTML = `<p class="leaderboard-note">${escapeHtml(note)}</p>
+    <div class="leaderboard-table-wrap"><table class="leaderboard-table"><thead><tr><th scope="col"><span class="sr-only">Показатель</span></th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
+    ${partnerUpdated ? `<p class="panel-value">${escapeHtml(partnerUpdated)}</p>` : ''}
+    <h4 class="achievements-heading">Ачивки</h4>
+    <ul class="achievement-grid">${achievements}</ul>`;
+}
+
 function renderAnalytics() {
+  renderLeaderboard();
   const analytics = computeAnalytics(appState.vocabulary.words, appState.progress, appState.daily, Date.now(), appState.settings);
   setText('analytics-total', analytics.totalWords);
   setText('analytics-new', `${analytics.newTotal} новых`);
@@ -1070,6 +1205,7 @@ function rateCurrent(rating) {
       }),
     );
   }
+  scheduleLeaderboardPublish();
   renderDashboard();
   window.setTimeout(showNextCard, 120);
 }
@@ -1310,6 +1446,7 @@ async function handleAuthChange(user) {
   runtime.firebaseError = '';
   runtime.sheetSettings = normalizeSharedSheetSettings();
   runtime.sheetSettingsLoaded = !isSheetsAdmin(user);
+  runtime.leaderboard = { entries: [], loadedAt: 0, loading: false, error: '' };
 
   if (!user) {
     profileKey = 'guest';
@@ -1354,6 +1491,7 @@ async function handleAuthChange(user) {
     if (sequence !== runtime.authSequence) return;
     appState.meta.lastRemoteSyncAt = new Date().toISOString();
     persistState();
+    scheduleLeaderboardPublish(0);
   } catch (error) {
     if (sequence !== runtime.authSequence) return;
     console.error(error);

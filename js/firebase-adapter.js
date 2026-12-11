@@ -298,6 +298,20 @@ export async function createFirebaseClient(firebaseConfig, onAuthChange = () => 
     });
   }
 
+  async function publishLeaderboard(user, summary) {
+    const name = user.displayName || String(user.email || '').split('@')[0] || 'Без имени';
+    await sdk.firestore.setDoc(sdk.firestore.doc(db, 'leaderboard', user.uid), {
+      displayName: name.slice(0, 100),
+      summary: cleanUndefined(summary),
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  async function loadLeaderboard() {
+    const snapshot = await sdk.firestore.getDocs(sdk.firestore.collection(db, 'leaderboard'));
+    return snapshot.docs.map((entry) => ({ uid: entry.id, ...cleanUndefined(entry.data()) }));
+  }
+
   async function commitInChunks(operations) {
     for (let start = 0; start < operations.length; start += 400) {
       const batch = sdk.firestore.writeBatch(db);
@@ -342,6 +356,8 @@ export async function createFirebaseClient(firebaseConfig, onAuthChange = () => 
     saveProfile,
     saveSettings,
     saveReview,
+    publishLeaderboard,
+    loadLeaderboard,
     deleteProgress,
     deleteCardProgress,
   };
