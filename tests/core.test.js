@@ -376,11 +376,14 @@ test('leaderboard summary counts streaks and a stale partner copy reads correctl
   assert.equal(summary.totalReviews, 165);
   assert.equal(summary.bestDayReviews, 120);
   assert.equal(summary.perfectDays, 1);
-  assert.equal(Object.keys(summary.recent).length, 6); // only active days of the last 14 are published
+  assert.equal(Object.keys(summary.recent).length, 6); // only active days are published
 
   const today = leaderboardView(summary, now, tz);
   assert.equal(today.reviewsToday, 120);
-  assert.equal(today.weekReviews, 145);
+  assert.equal(today.periods.week.reviews, 145);
+  assert.equal(today.periods.month.reviews, 165);
+  assert.equal(today.periods.all.reviews, 165);
+  assert.equal(today.periods.all.accuracy, 145 / 165);
   assert.ok(today.achievements.includes('marathon'));
   assert.ok(today.achievements.includes('sniper'));
   assert.ok(today.achievements.includes('streak-3'));
@@ -391,4 +394,20 @@ test('leaderboard summary counts streaks and a stale partner copy reads correctl
   assert.equal(later.reviewsToday, 0);
   assert.equal(later.streak, 0);
   assert.equal(later.bestStreak, 4);
+  assert.equal(later.periods.week.reviews, 145); // both active days are still inside the 7-day window
+});
+
+test('leaderboard keeps a year of daily history for the period switch', () => {
+  const tz = 'UTC';
+  const now = Date.UTC(2026, 11, 11, 12);
+  const daily = Object.fromEntries([-400, -364, -200, -20, 0].map((offset) => [dateKeyOffset(offset, now, tz), { reviews: 10, typedCorrect: 5, learned: 1 }]));
+  const summary = leaderboardSummary([], {}, daily, now, { timeZone: tz });
+  assert.equal(Object.keys(summary.recent).length, 4); // the day 400 days ago only counts in the totals
+  const view = leaderboardView(summary, now, tz);
+  assert.equal(view.periods.week.reviews, 10);
+  assert.equal(view.periods.month.reviews, 20);
+  assert.equal(view.periods.year.reviews, 40);
+  assert.equal(view.periods.year.learned, 4);
+  assert.equal(view.periods.all.reviews, 50);
+  assert.equal(view.periods.all.accuracy, 0.5);
 });

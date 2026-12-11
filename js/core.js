@@ -874,6 +874,17 @@ export function ratingLabel(rating) {
   return ['Ещё раз', 'Трудно', 'Хорошо', 'Легко'][Number(rating)] || '—';
 }
 
+// Days of per-day history in a published summary: enough for the "year" period.
+// Same limit as summary.recent.size() in firestore.rules.
+export const LEADERBOARD_RECENT_DAYS = 366;
+
+export const LEADERBOARD_PERIODS = Object.freeze([
+  { id: 'week', label: '7 дней', phrase: 'За 7 дней', days: 7 },
+  { id: 'month', label: '30 дней', phrase: 'За 30 дней', days: 30 },
+  { id: 'year', label: 'Год', phrase: 'За год', days: 365 },
+  { id: 'all', label: 'Всё время', phrase: 'За всё время', days: null },
+]);
+
 // Small summary each partner publishes for the shared leaderboard: counters only, no words or answers.
 export function leaderboardSummary(words, progressMap, dailyMap, now = Date.now(), settings = {}) {
   const timeZone = { ...DEFAULT_LEARNING_SETTINGS, ...settings }.timeZone;
@@ -893,10 +904,11 @@ export function leaderboardSummary(words, progressMap, dailyMap, now = Date.now(
   }
 
   const recent = {};
-  for (let offset = -13; offset <= 0; offset += 1) {
+  for (let offset = -(LEADERBOARD_RECENT_DAYS - 1); offset <= 0; offset += 1) {
     const key = dateKeyOffset(offset, now, timeZone);
-    const reviews = Number(dailyMap?.[key]?.reviews) || 0;
-    if (reviews) recent[key] = { reviews, typedCorrect: Number(dailyMap[key].typedCorrect) || 0 };
+    const day = dailyMap?.[key];
+    const reviews = Number(day?.reviews) || 0;
+    if (reviews) recent[key] = { reviews, typedCorrect: Number(day.typedCorrect) || 0, learned: Number(day.learned) || 0 };
   }
 
   const dayValues = activeDays.map((key) => dailyMap[key]);
@@ -904,6 +916,7 @@ export function leaderboardSummary(words, progressMap, dailyMap, now = Date.now(
     learnedTotal: analytics.learnedTotal,
     masteredTotal: analytics.masteredTotal,
     totalReviews: dayValues.reduce((sum, day) => sum + (Number(day.reviews) || 0), 0),
+    totalTypedCorrect: dayValues.reduce((sum, day) => sum + (Number(day.typedCorrect) || 0), 0),
     streak: analytics.streak,
     bestStreak,
     lastActiveDate: activeDays.at(-1) || '',
@@ -941,9 +954,20 @@ export function leaderboardView(summary = {}, now = Date.now(), timeZone = DEFAU
   const recent = summary.recent && typeof summary.recent === 'object' ? summary.recent : {};
   const today = localDateKey(now, timeZone);
   const yesterday = dateKeyOffset(-1, now, timeZone);
-  const weekKeys = Array.from({ length: 7 }, (_, index) => dateKeyOffset(index - 6, now, timeZone));
-  const weekReviews = weekKeys.reduce((sum, key) => sum + number(recent[key]?.reviews), 0);
-  const weekTyped = weekKeys.reduce((sum, key) => sum + number(recent[key]?.typedCorrect), 0);
+  const periods = {};
+  for (const period of LEADERBOARD_PERIODS) {
+    if (!period.days) {
+      const reviews = number(summary.totalReviews);
+      // Summaries published before totalTypedCorrect existed have no all-time accuracy.
+      const typed = summary.totalTypedCorrect === undefined ? null : number(summary.totalTypedCorrect);
+      periods[period.id] = { reviews, learned: number(summary.learnedTotal), accuracy: reviews && typed !== null ? typed / reviews : null };
+      continue;
+    }
+    const keys = Array.from({ length: period.days }, (_, index) => dateKeyOffset(index - period.days + 1, now, timeZone));
+    const total = (field) => keys.reduce((sum, key) => sum + number(recent[key]?.[field]), 0);
+    const reviews = total('reviews');
+    periods[period.id] = { reviews, learned: total('learned'), accuracy: reviews ? total('typedCorrect') / reviews : null };
+  }
   const stats = {
     learnedTotal: number(summary.learnedTotal),
     masteredTotal: number(summary.masteredTotal),
@@ -953,8 +977,7 @@ export function leaderboardView(summary = {}, now = Date.now(), timeZone = DEFAU
     bestDayReviews: number(summary.bestDayReviews),
     perfectDays: number(summary.perfectDays),
     reviewsToday: number(recent[today]?.reviews),
-    weekReviews,
-    accuracy7: weekReviews ? weekTyped / weekReviews : null,
+    periods,
   };
   stats.achievements = ACHIEVEMENTS.filter((achievement) => achievement.test(stats)).map((achievement) => achievement.id);
   return stats;

@@ -2,6 +2,7 @@ import { APP_CONFIG, isFirebaseConfigured } from './config.js';
 import {
   ACHIEVEMENTS,
   DEFAULT_LEARNING_SETTINGS,
+  LEADERBOARD_PERIODS,
   buildStudyQueue,
   chooseDirection,
   computeAnalytics,
@@ -85,6 +86,7 @@ const runtime = {
   sheetSettingsLoaded: false,
   leaderboard: { entries: [], loadedAt: 0, loading: false, error: '' },
   leaderboardTimer: 0,
+  leaderboardPeriod: 'week',
 };
 
 function escapeHtml(value) {
@@ -615,17 +617,21 @@ function leaderboardPeople() {
   return [me, ...others];
 }
 
-const LEADERBOARD_ROWS = Object.freeze([
-  { key: 'reviewsToday', label: 'Ответов сегодня' },
-  { key: 'weekReviews', label: 'Ответов за 7 дней' },
-  { key: 'accuracy7', label: 'Точность за 7 дней', format: (value) => (value === null ? '—' : formatPercent(value)) },
-  { key: 'streak', label: 'Серия дней' },
-  { key: 'bestStreak', label: 'Лучшая серия' },
-  { key: 'learnedTotal', label: 'Выучено слов' },
-  { key: 'masteredTotal', label: 'Освоено слов' },
-  { key: 'totalReviews', label: 'Всего ответов' },
-  { key: 'achievementCount', label: 'Ачивок', value: (stats) => stats.achievements.length },
-]);
+const formatAccuracy = (value) => (value === null ? '—' : formatPercent(value));
+
+function leaderboardRows(periodId) {
+  const period = (stats) => stats.periods[periodId];
+  return [
+    { label: 'Ответов', value: (stats) => period(stats).reviews },
+    { label: 'Точность', value: (stats) => period(stats).accuracy, format: formatAccuracy },
+    { label: 'Выучено слов', value: (stats) => period(stats).learned },
+    { label: 'Ответов сегодня', value: (stats) => stats.reviewsToday, separated: true },
+    { label: 'Серия дней', value: (stats) => stats.streak },
+    { label: 'Лучшая серия', value: (stats) => stats.bestStreak },
+    { label: 'Освоено слов', value: (stats) => stats.masteredTotal },
+    { label: 'Ачивок', value: (stats) => stats.achievements.length },
+  ];
+}
 
 function renderLeaderboard() {
   const panel = $('leaderboard-panel');
@@ -644,8 +650,10 @@ function renderLeaderboard() {
 
   const people = leaderboardPeople();
   const head = people.map((person) => `<th scope="col">${escapeHtml(person.name)}${person.isMe ? ' <small>(вы)</small>' : ''}</th>`).join('');
-  const rows = LEADERBOARD_ROWS.map((row) => {
-    const values = people.map((person) => (row.value ? row.value(person.stats) : person.stats[row.key]));
+  const period = LEADERBOARD_PERIODS.find((item) => item.id === runtime.leaderboardPeriod) || LEADERBOARD_PERIODS[0];
+  const tabs = LEADERBOARD_PERIODS.map((item) => `<button type="button" class="${item.id === period.id ? 'is-active' : ''}" data-leaderboard-period="${item.id}" aria-pressed="${item.id === period.id}">${escapeHtml(item.label)}</button>`).join('');
+  const rows = leaderboardRows(period.id).map((row) => {
+    const values = people.map((person) => row.value(person.stats));
     const numeric = values.map((value) => Number(value) || 0);
     const best = Math.max(...numeric);
     const hasLeader = people.length > 1 && best > 0 && numeric.filter((value) => value === best).length === 1;
@@ -653,7 +661,7 @@ function renderLeaderboard() {
       const leader = hasLeader && numeric[index] === best;
       return `<td class="${leader ? 'is-leader' : ''}">${escapeHtml(row.format ? row.format(value) : value)}${leader ? ' <span aria-label="лидер">👑</span>' : ''}</td>`;
     }).join('');
-    return `<tr><th scope="row">${escapeHtml(row.label)}</th>${cells}</tr>`;
+    return `<tr class="${row.separated ? 'is-separated' : ''}"><th scope="row">${escapeHtml(row.label)}</th>${cells}</tr>`;
   }).join('');
 
   let note = '';
@@ -662,11 +670,12 @@ function renderLeaderboard() {
       ? 'Загружаем результаты партнёра…'
       : 'Партнёр ещё не появился: его результаты придут после его первого входа.';
   } else {
-    const weekLeader = [...people].sort((left, right) => right.stats.weekReviews - left.stats.weekReviews);
-    const [first, second] = weekLeader;
-    note = first.stats.weekReviews === second.stats.weekReviews
-      ? 'На этой неделе ничья — кто ответит на следующую карточку?'
-      : `На этой неделе впереди ${first.name}: +${first.stats.weekReviews - second.stats.weekReviews} ${pluralize(first.stats.weekReviews - second.stats.weekReviews, ['ответ', 'ответа', 'ответов'])}.`;
+    const reviews = (person) => person.stats.periods[period.id].reviews;
+    const [first, second] = [...people].sort((left, right) => reviews(right) - reviews(left));
+    const gap = reviews(first) - reviews(second);
+    note = gap === 0
+      ? `${period.phrase} ничья — кто ответит на следующую карточку?`
+      : `${period.phrase} впереди ${first.name}: +${gap} ${pluralize(gap, ['ответ', 'ответа', 'ответов'])}.`;
   }
   if (board.error) note += ` Ошибка загрузки: ${board.error}`;
   const partnerUpdated = people.filter((person) => !person.isMe && person.updatedAt)
@@ -682,7 +691,8 @@ function renderLeaderboard() {
     </li>`;
   }).join('');
 
-  body.innerHTML = `<p class="leaderboard-note">${escapeHtml(note)}</p>
+  body.innerHTML = `<div class="auth-tabs period-tabs">${tabs}</div>
+    <p class="leaderboard-note">${escapeHtml(note)}</p>
     <div class="leaderboard-table-wrap"><table class="leaderboard-table"><thead><tr><th scope="col"><span class="sr-only">Показатель</span></th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
     ${partnerUpdated ? `<p class="panel-value">${escapeHtml(partnerUpdated)}</p>` : ''}
     <h4 class="achievements-heading">Ачивки</h4>
@@ -1659,6 +1669,12 @@ function bindEvents() {
   $('reset-progress-button').addEventListener('click', resetAllProgress);
   $('reset-word-button').addEventListener('click', resetSelectedWord);
 
+  $('leaderboard-body').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-leaderboard-period]');
+    if (!button) return;
+    runtime.leaderboardPeriod = button.dataset.leaderboardPeriod;
+    renderLeaderboard();
+  });
   $$('[data-close-dialog]').forEach((button) => button.addEventListener('click', () => $(button.dataset.closeDialog)?.close()));
   $$('[data-auth-mode]').forEach((button) => button.addEventListener('click', () => setAuthMode(button.dataset.authMode)));
   $('google-auth-button').addEventListener('click', handleGoogleAuth);

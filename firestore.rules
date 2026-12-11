@@ -89,7 +89,7 @@ service cloud.firestore {
         && request.resource.data.summary is map
         && request.resource.data.summary.size() <= 20
         && request.resource.data.summary.recent is map
-        && request.resource.data.summary.recent.size() <= 14;
+        && request.resource.data.summary.recent.size() <= 366;
       allow delete: if isOwner(userId);
     }
 

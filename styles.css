@@ -293,7 +293,9 @@ input::placeholder { color: var(--text-faint); }
 .analytics-chart-panel { grid-column: 1 / -1; }
 .span-two { grid-column: 1 / -1; }
 .leaderboard-panel { padding: 24px; }
+.period-tabs { grid-template-columns: repeat(4, 1fr); max-width: 440px; margin: 16px 0 0; }
 .leaderboard-note { margin: 14px 0 0; font-weight: 700; }
+.leaderboard-table tr.is-separated > * { border-top: 2px solid var(--border-strong); }
 .leaderboard-uid { display: inline-block; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--surface-strong); user-select: all; word-break: break-all; }
 .leaderboard-table-wrap { overflow-x: auto; margin-top: 14px; }
 .leaderboard-table { width: 100%; border-collapse: collapse; font-size: .86rem; }
