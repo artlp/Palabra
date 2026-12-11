@@ -730,7 +730,7 @@ function renderLeaderboard() {
 
   const achievements = ACHIEVEMENTS.map((achievement) => {
     const owners = people.filter((person) => person.stats.achievements.includes(achievement.id));
-    const chips = owners.map((person) => `<span class="achievement-owner" title="${escapeHtml(person.name)}">${escapeHtml(userInitials({ displayName: person.name }))}</span>`).join('');
+    const chips = owners.map((person) => `<span class="achievement-owner${person.isMe ? '' : ' is-partner'}" title="${escapeHtml(person.name)}">${escapeHtml(person.name.split(/\s+/)[0])}</span>`).join('');
     return `<li class="achievement${owners.length ? ' is-unlocked' : ''}">
       <span class="achievement-icon" aria-hidden="true">${achievement.icon}</span>
       <span class="achievement-copy"><strong>${escapeHtml(achievement.title)}</strong><small>${escapeHtml(achievement.description)}</small></span>
