@@ -12,6 +12,7 @@ import {
   formatPercent,
   formatRelativeDue,
   isDue,
+  leaderboardActivity,
   leaderboardSummary,
   leaderboardView,
   localDateKey,
@@ -607,12 +608,14 @@ function leaderboardPeople() {
   const timeZone = appState.settings.timeZone;
   const others = runtime.leaderboard.entries
     .filter((entry) => entry.uid !== runtime.user.uid && LEADERBOARD_UIDS.includes(entry.uid))
-    .map((entry) => ({ uid: entry.uid, name: entry.displayName || 'Партнёр', updatedAt: entry.updatedAt, stats: leaderboardView(entry.summary, now, timeZone) }));
+    .map((entry) => ({ uid: entry.uid, name: entry.displayName || 'Партнёр', updatedAt: entry.updatedAt, summary: entry.summary || {}, stats: leaderboardView(entry.summary, now, timeZone) }));
+  const ownSummary = ownLeaderboardSummary();
   const me = {
     uid: runtime.user.uid,
     name: runtime.user.displayName || String(runtime.user.email || '').split('@')[0] || 'Я',
     isMe: true,
-    stats: leaderboardView(ownLeaderboardSummary(), now, timeZone),
+    summary: ownSummary,
+    stats: leaderboardView(ownSummary, now, timeZone),
   };
   return [me, ...others];
 }
@@ -631,6 +634,50 @@ function leaderboardRows(periodId) {
     { label: 'Освоено слов', value: (stats) => stats.masteredTotal },
     { label: 'Ачивок', value: (stats) => stats.achievements.length },
   ];
+}
+
+function formatMonth(key) {
+  const [year, month] = key.split('-').map(Number);
+  return new Intl.DateTimeFormat('ru-RU', { month: 'short' }).format(new Date(Date.UTC(year, month - 1, 15)));
+}
+
+// Grouped bars, one colour per person, for the selected leaderboard period.
+function comparisonChartMarkup(people, periodId) {
+  const now = Date.now();
+  const series = people.map((person) => leaderboardActivity(person.summary, periodId, now, appState.settings.timeZone));
+  const buckets = series[0];
+  const maxValue = Math.max(0, ...series.flat().map((item) => item.reviews));
+  if (!maxValue) return '<div class="chart-empty">За этот период занятий пока нет.</div>';
+
+  const width = 920;
+  const height = 260;
+  const padding = { top: 16, right: 12, bottom: 38, left: 34 };
+  const innerWidth = width - padding.left - padding.right;
+  const innerHeight = height - padding.top - padding.bottom;
+  const groupWidth = innerWidth / buckets.length;
+  const barWidth = Math.max(2, (groupWidth * 0.72) / people.length);
+  const label = (item) => (item.unit === 'month' ? formatMonth(item.key) : formatShortDate(item.key));
+
+  const grid = [0, .5, 1].map((ratio) => {
+    const value = Math.round(maxValue * ratio);
+    const y = padding.top + innerHeight - ratio * innerHeight;
+    return `<line class="grid-line" x1="${padding.left}" y1="${y}" x2="${width - padding.right}" y2="${y}"></line><text x="${padding.left - 8}" y="${y + 3}" text-anchor="end">${value}</text>`;
+  }).join('');
+
+  const bars = buckets.map((bucket, index) => {
+    const groupStart = padding.left + index * groupWidth + (groupWidth - barWidth * people.length) / 2;
+    const personBars = people.map((person, personIndex) => {
+      const reviews = series[personIndex][index].reviews;
+      const barHeight = (reviews / maxValue) * innerHeight;
+      return `<rect class="bar${personIndex ? ' bar-partner' : ''}" x="${groupStart + personIndex * barWidth}" y="${padding.top + innerHeight - barHeight}" width="${barWidth - 1}" height="${Math.max(barHeight, reviews ? 2 : 0)}"><title>${escapeHtml(person.name)}, ${escapeHtml(label(bucket))}: ${reviews} ${pluralize(reviews, ['ответ', 'ответа', 'ответов'])}</title></rect>`;
+    }).join('');
+    const showLabel = buckets.length <= 14 || index % 5 === 0 || index === buckets.length - 1;
+    const text = showLabel ? `<text x="${padding.left + index * groupWidth + groupWidth / 2}" y="${height - 13}" text-anchor="middle">${escapeHtml(label(bucket))}</text>` : '';
+    return personBars + text;
+  }).join('');
+
+  const legend = people.map((person, index) => `<span><i class="legend-swatch${index ? ' is-partner' : ''}"></i>${escapeHtml(person.name)}</span>`).join('');
+  return `<div class="chart-legend">${legend}</div><svg class="bar-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Ответы по периодам: сравнение">${grid}<line class="axis-line" x1="${padding.left}" y1="${padding.top + innerHeight}" x2="${width - padding.right}" y2="${padding.top + innerHeight}"></line>${bars}</svg>`;
 }
 
 function renderLeaderboard() {
@@ -695,6 +742,7 @@ function renderLeaderboard() {
     <p class="leaderboard-note">${escapeHtml(note)}</p>
     <div class="leaderboard-table-wrap"><table class="leaderboard-table"><thead><tr><th scope="col"><span class="sr-only">Показатель</span></th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
     ${partnerUpdated ? `<p class="panel-value">${escapeHtml(partnerUpdated)}</p>` : ''}
+    <div class="chart-container">${comparisonChartMarkup(people, period.id)}</div>
     <h4 class="achievements-heading">Ачивки</h4>
     <ul class="achievement-grid">${achievements}</ul>`;
 }

@@ -181,6 +181,11 @@ code { padding: 0.1em 0.35em; border-radius: 6px; background: var(--surface-stro
 .bar-chart .bar { fill: var(--accent); rx: 4; transition: opacity var(--transition); }
 .bar-chart .bar-secondary { fill: var(--success); rx: 3; }
 .bar-chart .bar:hover { opacity: .72; }
+.bar-chart .bar-partner { fill: var(--cool); }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 8px; color: var(--text-muted); font-size: .76rem; font-weight: 700; }
+.chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend-swatch { width: 10px; height: 10px; border-radius: 3px; background: var(--accent); }
+.legend-swatch.is-partner { background: var(--cool); }
 .bar-chart .axis-line { stroke: var(--border-strong); }
 .chart-empty { display: grid; place-items: center; min-height: inherit; color: var(--text-faint); font-size: .82rem; }
 .next-focus { display: flex; align-items: center; gap: 16px; margin-top: 22px; }

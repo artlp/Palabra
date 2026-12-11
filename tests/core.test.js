@@ -9,6 +9,7 @@ import {
   createEmptyProgress,
   dateKeyOffset,
   evaluateAnswer,
+  leaderboardActivity,
   leaderboardSummary,
   leaderboardView,
   localDateKey,
@@ -410,4 +411,19 @@ test('leaderboard keeps a year of daily history for the period switch', () => {
   assert.equal(view.periods.year.learned, 4);
   assert.equal(view.periods.all.reviews, 50);
   assert.equal(view.periods.all.accuracy, 0.5);
+});
+
+test('leaderboard activity uses days for short periods and months for long ones', () => {
+  const tz = 'UTC';
+  const now = Date.UTC(2026, 11, 11, 12);
+  const recent = { '2026-12-11': { reviews: 3 }, '2026-12-01': { reviews: 4 }, '2026-01-31': { reviews: 5 }, '2025-12-31': { reviews: 9 } };
+  const week = leaderboardActivity({ recent }, 'week', now, tz);
+  assert.equal(week.length, 7);
+  assert.deepEqual(week.at(-1), { key: '2026-12-11', unit: 'day', reviews: 3 });
+  const year = leaderboardActivity({ recent }, 'year', now, tz);
+  assert.equal(year.length, 12);
+  assert.equal(year[0].key, '2026-01');
+  assert.equal(year[0].reviews, 5); // December 2025 is outside the 12 months
+  assert.equal(year.at(-1).reviews, 7);
+  assert.deepEqual(leaderboardActivity({ recent }, 'all', now, tz), year);
 });

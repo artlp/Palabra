@@ -982,3 +982,25 @@ export function leaderboardView(summary = {}, now = Date.now(), timeZone = DEFAU
   stats.achievements = ACHIEVEMENTS.filter((achievement) => achievement.test(stats)).map((achievement) => achievement.id);
   return stats;
 }
+
+// Activity buckets for the shared chart: days for 7/30 days, months for longer periods
+// (published history covers one year, so "all time" shows the last 12 months too).
+export function leaderboardActivity(summary = {}, periodId = 'week', now = Date.now(), timeZone = DEFAULT_LEARNING_SETTINGS.timeZone) {
+  const recent = summary.recent && typeof summary.recent === 'object' ? summary.recent : {};
+  const period = LEADERBOARD_PERIODS.find((item) => item.id === periodId) || LEADERBOARD_PERIODS[0];
+  if (period.days && period.days <= 31) {
+    return Array.from({ length: period.days }, (_, index) => {
+      const key = dateKeyOffset(index - period.days + 1, now, timeZone);
+      return { key, unit: 'day', reviews: Math.max(0, Number(recent[key]?.reviews) || 0) };
+    });
+  }
+  const [year, month] = localDateKey(now, timeZone).split('-').map(Number);
+  return Array.from({ length: 12 }, (_, index) => {
+    const date = new Date(Date.UTC(year, month - 12 + index, 1));
+    const key = date.toISOString().slice(0, 7);
+    const reviews = Object.entries(recent)
+      .filter(([day]) => day.startsWith(key))
+      .reduce((sum, [, entry]) => sum + Math.max(0, Number(entry?.reviews) || 0), 0);
+    return { key, unit: 'month', reviews };
+  });
+}
